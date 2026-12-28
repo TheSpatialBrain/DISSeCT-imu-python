@@ -2,6 +2,14 @@
 
 Changes of DISSeCT-imu-python, the Python implementation of DISSeCT maintained by [TheSpatialBrain](https://github.com/TheSpatialBrain). Version 0.0.1 is the original code of [rfayat/DISSeCT](https://github.com/rfayat/DISSeCT), by Romain Fayat. Versions follow [semantic versioning](https://semver.org): before 1.0.0, a new minor version (0.x.0) may change results or functions.
 
+## Unreleased
+
+### Added
+
+- `dissect.clustering`: the clustering pipeline of notebook 03 as functions, the same as in the R implementation. `detect_outliers()`, `fit_scaler()`, `fit_pca()`, `fit_gmm()`, `predict_clusters()` and `umap_embedding()` are the steps; `cluster_segments()` runs them all and returns a summary laid out as `data/summary_table.parquet`. `gmm_from_probabilities()` and `article_gmm()` rebuild the mixture of the article from the probabilities of its summary table (99.2% of the segments get their cluster of the article), to assign segments, new ones included, to its clusters. `mean_head_angles()` gives the mean head roll and pitch of the segments.
+- Notebook 03 uses these functions, and a new section compares the clusters with the article's.
+- `tests/`: tests of `dissect.clustering` (`uv run pytest`).
+
 ## 0.1.0 (2026-12-22)
 
 First release of the fork. Some results and functions differ from 0.0.1: see "Changes that affect results" and "Removed or moved".

@@ -13,7 +13,10 @@ example notebooks (notebooks/00 to 05):
    `compute_feature_all`) and time-frequency features
    (`dissect.time_frequency`, `compute_feature_cwt`: the wavelet transform of
    the article).
-4. Clustering of the segments: with scikit-learn, see notebook 03.
+4. Clustering of the segments (`dissect.clustering`, `cluster_segments`):
+   outliers, z-scores, PCA, Gaussian mixture and UMAP embedding (notebook
+   03), and the mixture of the article rebuilt from its probabilities
+   (`article_gmm`), to assign new segments to its clusters.
 
 General functions for IMU data come from IMU-analysis (`imu_analysis`):
 angles and heading (`angle_between`, `heading_vector`), sphere maps and 3D
@@ -36,6 +39,7 @@ except PackageNotFoundError:  # not installed, e.g. imported from a source folde
 
 _SUBMODULES = [
     "changepoint_detection",
+    "clustering",
     "data_loading",
     "imu_feature_extraction",
     "plotting_helpers",
@@ -48,6 +52,7 @@ _SUBMODULES = [
 _FUNCTIONS = {
     "changepoint_detection": ["kernelcpd_parallel", "approximate_gamma",
                               "chpt_to_label"],
+    "clustering": ["cluster_segments", "article_gmm", "gmm_from_probabilities"],
     "imu_feature_extraction": ["compute_feature_all"],
     "time_frequency": ["compute_cwt", "get_linearly_spaced_cwt",
                        "compute_feature_cwt"],
