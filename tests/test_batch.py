@@ -159,6 +159,45 @@ def test_process_folder_with_a_sampling_rate(tmp_path):
     result = batch.process_folder(tmp_path, "csv", sr=300, n_points_chunk=3000,
                                   time_frequency=False, n_jobs=1, verbose=False)
     assert result["recordings"].ok.all() and result["recordings"].filled.tolist() == [3, 3]
-    assert result["read_options"] == {"sr": 300, "max_fill": 5}
+    assert result["read_options"] == {"sr": 300, "max_fill": 5, "split": True}
     assert result["segments"].groupby("recording").iloc_end.max().tolist() == [4500, 4500]
     assert result["features"].shape[1] == 198
+
+
+def test_a_long_gap_splits_a_recording(tmp_path):
+    table = recording(20, seed=2, tilt=30)
+    lost = list(range(3000, 3200)) + [5000, 5001]  # 200 samples (0.67 s), then 2
+    kept = table.drop(columns=["time", "ax_G", "ay_G", "az_G"]).assign(
+        counter=np.arange(len(table)) + 1000).drop(index=lost)
+    kept.to_csv(tmp_path / "split.csv", index=False)
+    recording(15, seed=3).to_csv(tmp_path / "whole.csv", index=False)
+    checks = rec.check_recordings(rec.find_files(tmp_path, "csv"), tmp_path, sr=300)
+    assert checks.recording.tolist() == ["split-part1", "split-part2", "whole"]
+    assert checks.part.tolist() == [1, 2, 1] and checks.ok.all()
+    assert checks.samples.tolist() == [3000, 2800, 4500] and checks.filled.tolist() == [0, 2, 0]
+    assert not rec.check_recordings(rec.find_files(tmp_path, "csv"), tmp_path, sr=300,
+                                    split=False).ok.iloc[0]
+    result = batch.process_folder(tmp_path, "csv", sr=300, n_points_chunk=3000,
+                                  time_frequency=False, n_jobs=1, verbose=False)
+    seg = result["segments"]
+    assert seg.edge.sum() == 6  # two edges per part
+    two = seg[seg.recording == "split-part2"]
+    assert two.index[0] == f"split-part2-0000000-{two.iloc_end.iloc[0]:07d}"
+    # positions in the file: rows of the file (200 lost before part 2), counter
+    assert two.row_start.iloc[0] == 3000 and two.counter_start.iloc[0] == 1000 + 3200
+    assert two.row_end.iloc[-1] == len(kept) and two.counter_end.iloc[-1] == 1000 + len(table)
+    one = seg[seg.recording == "split-part1"]
+    assert (one.iloc_start == one.row_start).all() and (one.counter_start == one.row_start + 1000).all()
+    whole = seg[seg.recording == "whole"]
+    assert (whole.row_start == whole.iloc_start).all() and "counter_start" in seg.columns
+    assert whole.counter_start.isna().all()
+    assert result["features"].index.str.startswith("split-part2").any()
+
+
+def test_file_positions_skip_the_samples_filled():
+    imu = pd.DataFrame({"row": [0, 1, -1, -1, 2, 3, -1, 4, 5]})
+    pos = rec.file_positions(imu, [2, 3, 7, 9])
+    assert pos.row_start.tolist() == [0, 2, 2, 4] and pos.row_end.tolist() == [2, 2, 4, 6]
+    imu["counter"] = np.arange(9) + 10
+    pos = rec.file_positions(imu, [2, 9])
+    assert pos.counter_start.tolist() == [10, 12] and pos.counter_end.tolist() == [12, 19]

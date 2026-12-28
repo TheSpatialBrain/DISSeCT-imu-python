@@ -168,3 +168,6 @@ data/*
 !data/example_pose.parquet
 !data/features.parquet
 !data/summary_table.parquet
+
+# Recordings downloaded from EBRAINS by notebooks/06_batch.ipynb
+data/ebrains/
