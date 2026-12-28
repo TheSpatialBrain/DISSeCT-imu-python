@@ -29,7 +29,7 @@ def test_standardize_recording_renames_and_adds_the_residual_acceleration():
     table = recording(seconds=2, quaternions=False)
     renamed = table.rename(columns={"gx": "w_x", "ax_G": "aGx", "time": "T"})
     imu = rec.standardize_recording(renamed.assign(extra=1))
-    assert list(imu.columns) == rec.REQUIRED + ["ax_R", "ay_R", "az_R"]
+    assert list(imu.columns) == rec.REQUIRED + ["ax_R", "ay_R", "az_R", "row", "part"]
     np.testing.assert_allclose(imu.ax_R, table.ax - table.ax_G)
     assert not rec.has_quaternions(imu)
     assert rec.has_quaternions(rec.standardize_recording(recording(seconds=2)))
@@ -93,7 +93,7 @@ def test_check_recordings(tmp_path):
              "backwards": backwards, "rate": other_rate, "nan": nan, "not_g": not_g,
              "short": good.iloc[:20], "columns": good.drop(columns="ay_G")}
     paths = [write(t, tmp_path / f"{name}.csv") for name, t in files.items()]
-    table = rec.check_recordings(paths, tmp_path).set_index("recording")
+    table = rec.check_recordings(paths, tmp_path, split=False).set_index("recording")
     assert table.ok.to_dict() == {"good": True, "sub/good2": True, "gap": False,
                                   "backwards": False, "rate": False, "nan": False,
                                   "not_g": False, "short": False, "columns": False}
@@ -106,6 +106,10 @@ def test_check_recordings(tmp_path):
     assert table.loc["sub/good2", "quaternions"] and not table.loc["good", "quaternions"]
     assert table.loc["good", "sr"] == pytest.approx(300) and table.loc["good", "samples"] == 1200
     assert rec.common_rate(table) == pytest.approx(300)
+    # split at the gap instead: two parts, both accepted
+    split = rec.check_recordings(paths, tmp_path).set_index("recording")
+    assert split.loc[["gap-part1", "gap-part2"], "ok"].all()
+    assert split.loc[["gap-part1", "gap-part2"], "part"].tolist() == [1, 2]
 
 
 @pytest.mark.parametrize("names", [["qw", "qx", "qy", "qz"], ["QW", "q_x", "q-y", "Q.z"],
@@ -166,7 +170,9 @@ def test_time_from_a_counter_with_lost_samples_filled():
     with pytest.raises(rec.RecordingError, match="give the sampling rate"):
         rec.standardize_recording(kept)
     imu = rec.standardize_recording(kept, sr=300)
-    assert imu.attrs == {"time_from": "counter", "filled": 6, "gravity_from_quaternions": False}
+    assert imu.attrs == {"time_from": "counter", "filled": 6, "parts": 1,
+                         "gravity_from_quaternions": False}
+    assert (imu.row[lost] == -1).all() and imu.counter.tolist() == counter.tolist()
     assert len(imu) == len(table)
     np.testing.assert_allclose(imu.time, np.arange(len(table)) / 300, atol=1e-12)
     np.testing.assert_allclose(imu.drop(index=lost)[["gx", "az_G", "qw"]].to_numpy(),
@@ -179,14 +185,17 @@ def test_time_from_a_counter_with_lost_samples_filled():
     assert np.degrees(angle.magnitude()).max() < 1
 
 
-def test_longer_gaps_are_rejected():
+def test_longer_gaps_split_or_reject():
     table = recording(seconds=2, quaternions=False).drop(index=range(100, 106))
     with pytest.raises(rec.RecordingError, match="6 missing samples, at most 5 filled"):
-        rec.standardize_recording(table)
+        rec.standardize_recording(table, split=False)
+    split = rec.standardize_recording(table)
+    assert split.attrs["parts"] == 2 and split.attrs["filled"] == 0
+    assert (split.part == 1).sum() == 100 and len(split) == len(table)
     assert rec.standardize_recording(table, max_fill=6).attrs["filled"] == 6
     one = recording(seconds=2, quaternions=False).drop(index=[300])
     with pytest.raises(rec.RecordingError, match="1 missing samples, at most 0 filled"):
-        rec.standardize_recording(one, max_fill=0)
+        rec.standardize_recording(one, max_fill=0, split=False)
 
 
 def test_time_from_the_rows():

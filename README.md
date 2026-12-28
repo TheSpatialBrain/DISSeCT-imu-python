@@ -82,7 +82,7 @@ The first time, uv downloads Python 3.13 if needed and all the packages, which t
 
 ### 6. Open the example notebooks
 
-The notebooks are in the folder `notebooks`, numbered in the order of the pipeline (`00_attitude_estimation` to `05_polar_plot`, and `06_batch` for a folder of recordings). Either:
+The notebooks are in the folder `notebooks`, numbered in the order of the pipeline (`00_attitude_estimation` to `05_polar_plot`, and `06_batch` for a folder of recordings: the whole dataset of the article, downloaded from [EBRAINS](https://doi.org/10.25493/8ATR-V87), 1.6 GB). Either:
 
 - **With JupyterLab**, from the `DISSeCT-imu-python` folder:
   ```bash
@@ -127,7 +127,7 @@ IMU-analysis is also where DISSeCT's general functions for 3D directions now liv
 
 ## Your own recordings
 
-To run DISSeCT on a folder of your recordings, see `notebooks/06_batch.ipynb`. In short, each file (CSV, text, Parquet or pickle, in the folder or its subfolders) is a table with one row per sample and the columns `time` (s), `ax`, `ay`, `az` (g), `gx`, `gy`, `gz` (degrees/s, or `wx`…), `aGx`, `aGy`, `aGz` (the gravitational acceleration, in g, or `ax_G`…) and optionally the quaternions `qw`, `qx`, `qy`, `qz` (the gravitational acceleration is computed from them if its columns are missing). Without a time column, give the sampling rate (`sr=300`): the time is then built from a sample counter (`counter`...) or the row number. Missing samples are filled, up to 5 in a row (`max_fill`). The attitude is estimated beforehand (see [Attitude estimate](#attitude-estimate)). Then:
+To run DISSeCT on a folder of your recordings, see `notebooks/06_batch.ipynb`. In short, each file (CSV, text, Parquet or pickle, in the folder or its subfolders) is a table with one row per sample and the columns `time` (s), `ax`, `ay`, `az` (g), `gx`, `gy`, `gz` (degrees/s, or `wx`…), `aGx`, `aGy`, `aGz` (the gravitational acceleration, in g, or `ax_G`…) and optionally the quaternions `qw`, `qx`, `qy`, `qz` (the gravitational acceleration is computed from them if its columns are missing). Without a time column, give the sampling rate (`sr=300`): the time is then built from a sample counter (`counter`...) or the row number. Missing samples are filled, up to 5 in a row (`max_fill`); at a longer gap, the recording is split into parts. The segments table gives the rows of each segment in its file, and its counter. The attitude is estimated beforehand (see [Attitude estimate](#attitude-estimate)). Then:
 
 ```python
 from dissect import batch, clustering
