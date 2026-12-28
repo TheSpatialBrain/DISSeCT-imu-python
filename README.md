@@ -138,7 +138,7 @@ result["segments"]    # one model segments all the recordings; edge segments mar
 result["features"]    # 240 features per segment (234 without quaternions)
 ```
 
-`dissect.recordings` matches the column names loosely and checks each file (columns, values, regular time, the same sampling rate for all, the quaternions against the gravitational acceleration). `dissect.batch` computes the z-scores and the kernel bandwidth of the change point detection once over all the recordings, as the article did for its data, and leaves out the first and last segments of each recording, cut by its limits. `clustering.ArticleModel` and `clustering.assign_to_article()` then put the segments in the clusters of the article. Reading a pickle can run code stored in it: open only your own.
+`dissect.recordings` matches the column names loosely and checks each file (columns, values, regular time, the same sampling rate for all, the quaternions against the gravitational acceleration). `dissect.batch` computes the z-scores and the kernel bandwidth of the change point detection once over all the recordings, as the article did for its data, and leaves out the first and last segments of each recording, cut by its limits. `clustering.ArticleModel` and `clustering.assign_to_article()` then put the segments in the clusters of the article. Reading a pickle can run code stored in it: open only your own. DISSeCT-imu-R has the same functions (walkthrough 6), with `.rds` files instead of pickles.
 
 ## Differences from the article
 
