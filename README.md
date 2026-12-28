@@ -102,13 +102,13 @@ uv sync
 
 ### Versions
 
-Each release has a version number and a tag (`v0.1.0`, `v0.2.0`, ...); [`CHANGELOG.md`](CHANGELOG.md) lists what changed. To reproduce an analysis with a given version, download that version instead of the latest code:
+Each release has a version number and a tag (`v0.1.0`, `v0.2.0`, `v0.3.0`, ...); [`CHANGELOG.md`](CHANGELOG.md) lists what changed. To reproduce an analysis with a given version, download that version instead of the latest code:
 
 ```bash
-git clone --depth 1 --branch v0.2.0 https://github.com/TheSpatialBrain/DISSeCT-imu-python
+git clone --depth 1 --branch v0.3.0 https://github.com/TheSpatialBrain/DISSeCT-imu-python
 ```
 
-In an existing folder, `git fetch --tags` then `git checkout v0.2.0` (and `uv sync`) switch to it; `git checkout main` comes back to the latest code. In Python, `dissect.__version__` gives the installed version.
+In an existing folder, `git fetch --tags` then `git checkout v0.3.0` (and `uv sync`) switch to it; `git checkout main` comes back to the latest code. In Python, `dissect.__version__` gives the installed version.
 
 ### Troubleshooting
 

@@ -2,9 +2,9 @@
 
 Changes of DISSeCT-imu-python, the Python implementation of DISSeCT maintained by [TheSpatialBrain](https://github.com/TheSpatialBrain). Version 0.0.1 is the original code of [rfayat/DISSeCT](https://github.com/rfayat/DISSeCT), by Romain Fayat. Versions follow [semantic versioning](https://semver.org): before 1.0.0, a new minor version (0.x.0) may change results or functions.
 
-## Unreleased
+## 0.3.0 (2026-12-28)
 
-Adds the processing of a batch of recordings, for new data. Results of the existing functions are unchanged.
+Adds the processing of a batch of recordings, for new data, such as the dataset of the article on EBRAINS (notebook `06_batch`). Results of the existing functions are unchanged.
 
 ### Added
 
