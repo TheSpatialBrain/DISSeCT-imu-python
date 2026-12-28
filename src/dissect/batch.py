@@ -70,7 +70,11 @@ def _call(callback, *args):
         callback(*args)
 
 
-def fit_shared_model(paths, n_gamma=10000, random_state=0, progress=None):
+def _read(path, read_options):
+    return rec.read_recording(path, **(read_options or {}))
+
+
+def fit_shared_model(paths, n_gamma=10000, random_state=0, progress=None, read_options=None):
     """Means, standard deviations and gamma of the signals, over all the recordings.
 
     The means and standard deviations (population, as StandardScaler) of the
@@ -81,6 +85,8 @@ def fit_shared_model(paths, n_gamma=10000, random_state=0, progress=None):
     `random_state`).
 
     `progress(done, total)` is called after each recording is read.
+    `read_options`: arguments of `read_recording` (`sr` for recordings
+    without a time column, `max_fill`), the same as for `check_recordings`.
 
     Returns a dict: mean, std, gamma, columns, samples, recordings.
     """
@@ -88,7 +94,7 @@ def fit_shared_model(paths, n_gamma=10000, random_state=0, progress=None):
     n, total, total_sq = 0, 0.0, 0.0
     draws, weights = [], []
     for i, path in enumerate(paths):
-        X = rec.read_recording(path)[SIGNALS].to_numpy()
+        X = _read(path, read_options)[SIGNALS].to_numpy()
         n += len(X)
         total = total + X.sum(axis=0)
         total_sq = total_sq + (X ** 2).sum(axis=0)
@@ -131,7 +137,7 @@ def _detect(chunk, start, pen, min_size, gamma):
 
 def segment_recordings(paths, model, pen=SEGMENTATION["pen"], min_size=SEGMENTATION["min_size"],
                        n_points_chunk=SEGMENTATION["n_points_chunk"], n_jobs=-1, sizes=None,
-                       progress=None):
+                       progress=None, read_options=None):
     """Change points of each recording, with the shared model.
 
     Returns one array per recording, ending with its length, as
@@ -139,13 +145,15 @@ def segment_recordings(paths, model, pen=SEGMENTATION["pen"], min_size=SEGMENTAT
     `n_jobs` processes; the recordings are read one at a time, as the pool
     needs them. `progress(done, total)` is called as chunks end; total is
     None unless `sizes`, the numbers of samples of the recordings (the
-    `samples` column of `check_recordings`), is given.
+    `samples` column of `check_recordings`), is given. `read_options`: see
+    `fit_shared_model`. The change points count the rows of the recordings
+    as read, missing samples filled.
     """
     lengths = [None] * len(paths)
 
     def chunks():
         for i, path in enumerate(paths):
-            Z = zscore(rec.read_recording(path)[SIGNALS].to_numpy(), model)
+            Z = zscore(_read(path, read_options)[SIGNALS].to_numpy(), model)
             lengths[i] = len(Z)
             for j, (start, end) in enumerate(chunk_bounds(len(Z), n_points_chunk, min_size)):
                 yield i, j, start, Z[start:end]
@@ -210,22 +218,23 @@ def compute_segment_features(imu, chpt, sr, kinematic=True, time_frequency=True,
     return pd.concat(parts, axis=1)
 
 
-def _features_one(k, path, chpt, ids, sr, kinematic, time_frequency, quaternions):
-    imu = rec.read_recording(path)
+def _features_one(k, path, chpt, ids, sr, kinematic, time_frequency, quaternions, read_options):
+    imu = _read(path, read_options)
     features = compute_segment_features(imu, chpt, sr, kinematic, time_frequency, quaternions)
     features.index = pd.Index(ids, name="window_id")
     return k, features.iloc[1:-1]  # not the edge segments
 
 
 def compute_features_recordings(paths, chpts, names, sr, kinematic=True, time_frequency=True,
-                                quaternions=True, n_jobs=-1, progress=None):
+                                quaternions=True, n_jobs=-1, progress=None, read_options=None):
     """Features of the segments of all the recordings, but the edge ones.
 
     One recording per process. With `quaternions`, the heading features are
     computed for the recordings that have quaternions: for all the segments
     to have the same features, pass False unless every recording has them.
     Recordings with fewer than 3 segments have none to describe.
-    `progress(done, total)` is called as recordings end.
+    `progress(done, total)` is called as recordings end. `read_options`: see
+    `fit_shared_model`.
 
     Returns a DataFrame indexed by the names of the segments, or None.
     """
@@ -233,14 +242,16 @@ def compute_features_recordings(paths, chpts, names, sr, kinematic=True, time_fr
             for k, (p, c, n) in enumerate(zip(paths, chpts, names)) if len(c) >= 3]
     parts = {}
     for k, part in _parallel(n_jobs)(
-            delayed(_features_one)(k, p, c, ids, sr, kinematic, time_frequency, quaternions)
+            delayed(_features_one)(k, p, c, ids, sr, kinematic, time_frequency, quaternions,
+                                   read_options)
             for k, p, c, ids in jobs):
         parts[k] = part
         _call(progress, len(parts), len(jobs))
     return pd.concat([parts[k] for k in sorted(parts)]) if parts else None
 
 
-def process_folder(folder, file_type, pen=SEGMENTATION["pen"], min_size=SEGMENTATION["min_size"],
+def process_folder(folder, file_type, sr=None, max_fill=rec.MAX_FILL, pen=SEGMENTATION["pen"],
+                   min_size=SEGMENTATION["min_size"],
                    n_points_chunk=SEGMENTATION["n_points_chunk"], kinematic=True,
                    time_frequency=True, n_jobs=-1, verbose=True):
     """Find, check, segment and describe all the recordings of a folder.
@@ -249,33 +260,40 @@ def process_folder(folder, file_type, pen=SEGMENTATION["pen"], min_size=SEGMENTA
     folder and its subfolders are checked (`check_recordings`); the accepted
     ones are segmented with one model, and their segments described. The
     heading features are computed if every accepted recording has quaternions.
+    `sr`: the sampling rate (Hz) of the files without a time column;
+    `max_fill`: the most missing samples filled in a row.
 
     Returns a dict: recordings (the checks of the files), sr, model,
-    segments, features.
+    segments, features, read_options.
     """
     say = print if verbose else (lambda *a: None)
     paths = rec.find_files(folder, file_type)
-    table = rec.check_recordings(paths, folder, min_samples=3 * min_size)
+    read_options = {"sr": sr, "max_fill": max_fill}
+    table = rec.check_recordings(paths, folder, min_samples=3 * min_size, **read_options)
     ok = table[table.ok]
     say(f"{len(ok)} of {len(table)} files accepted.")
     for row in table[~table.ok].itertuples():
         say(f"  Rejected {row.recording}: {row.problem}")
     if ok.empty:
         raise ValueError("No recording accepted.")
-    sr = rec.common_rate(table)
+    rate = rec.common_rate(table)
     paths, names = ok.path.tolist(), ok.recording.tolist()
-    model = fit_shared_model(paths)
+    filled = int(ok.filled.sum())
+    if filled:
+        say(f"{filled} missing samples filled ({filled / ok.samples.sum():.2%}).")
+    model = fit_shared_model(paths, read_options=read_options)
     say(f"Shared model: gamma = {model['gamma']:.6g}.")
-    chpts = segment_recordings(paths, model, pen, min_size, n_points_chunk, n_jobs)
-    segments = segments_table(names, chpts, sr)
+    chpts = segment_recordings(paths, model, pen, min_size, n_points_chunk, n_jobs,
+                               read_options=read_options)
+    segments = segments_table(names, chpts, rate)
     say(f"{int((~segments.edge).sum())} segments ({int(segments.edge.sum())} at the edges, "
         "left out).")
     features = None
     if kinematic or time_frequency:
-        features = compute_features_recordings(paths, chpts, names, sr, kinematic,
+        features = compute_features_recordings(paths, chpts, names, rate, kinematic,
                                                time_frequency, bool(ok.quaternions.all()),
-                                               n_jobs)
+                                               n_jobs, read_options=read_options)
         say(f"{features.shape[1]} features per segment.")
-    return {"recordings": table, "sr": sr, "model": model, "segments": segments,
-            "features": features}
+    return {"recordings": table, "sr": rate, "model": model, "segments": segments,
+            "features": features, "read_options": read_options}
 
