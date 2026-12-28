@@ -16,7 +16,14 @@ example notebooks (notebooks/00 to 05):
 4. Clustering of the segments (`dissect.clustering`, `cluster_segments`):
    outliers, z-scores, PCA, Gaussian mixture and UMAP embedding (notebook
    03), and the mixture of the article rebuilt from its probabilities
-   (`article_gmm`), to assign new segments to its clusters.
+   (`article_gmm`, `ArticleModel`), to assign new segments to its clusters
+   (`assign_to_article`).
+
+For a batch of recordings already preprocessed (a folder of CSV, text,
+Parquet or pickle files, with their gravitational acceleration and
+optionally their quaternions), `dissect.recordings` finds and checks the
+files, and `dissect.batch` segments them all with one model and computes the
+features of their segments (`process_folder`, notebook 06).
 
 General functions for IMU data come from IMU-analysis (`imu_analysis`):
 angles and heading (`angle_between`, `heading_vector`), sphere maps and 3D
@@ -38,11 +45,13 @@ except PackageNotFoundError:  # not installed, e.g. imported from a source folde
     __version__ = "0.0.0"
 
 _SUBMODULES = [
+    "batch",
     "changepoint_detection",
     "clustering",
     "data_loading",
     "imu_feature_extraction",
     "plotting_helpers",
+    "recordings",
     "skeleton",
     "time_frequency",
     "utils",
@@ -52,8 +61,11 @@ _SUBMODULES = [
 _FUNCTIONS = {
     "changepoint_detection": ["kernelcpd_parallel", "approximate_gamma",
                               "chpt_to_label"],
-    "clustering": ["cluster_segments", "article_gmm", "gmm_from_probabilities"],
-    "imu_feature_extraction": ["compute_feature_all"],
+    "batch": ["process_folder"],
+    "clustering": ["cluster_segments", "article_gmm", "gmm_from_probabilities",
+                   "ArticleModel", "assign_to_article"],
+    "imu_feature_extraction": ["compute_feature_all", "compute_feature_without_quaternions"],
+    "recordings": ["check_recordings", "find_files", "read_recording"],
     "time_frequency": ["compute_cwt", "get_linearly_spaced_cwt",
                        "compute_feature_cwt"],
 }

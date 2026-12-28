@@ -311,3 +311,49 @@ def compute_feature_all(imu, chpt, sr=SR, col_acc_G=COL_ACC_G, col_gyr=COL_GYR,
     X_attitude = pd.DataFrame(X_attitude)
 
     return X_basic.join(X_attitude)
+
+
+# The features that need the heading, hence the quaternions
+HEADING_FEATURES = ["azimuth_dispersion", "azimuth_mux", "azimuth_muy", "azimuth_muz",
+                    "azimuth3d_angle", "azimuth3d_speed"]
+
+
+def compute_imu_features_gravity(imu, sr=SR, col_acc_G=COL_ACC_G, col_gyr=COL_GYR):
+    """The features of compute_imu_features_attitude that need no quaternions.
+
+    The vertical angular velocity in the Earth frame is the angular velocity
+    projected on the direction of gravity: it equals the one obtained by
+    rotating the angular velocity with the quaternions (z column of
+    gyr_earth), the only one used by compute_gyr_earth_features.
+    """
+    g = imu[col_acc_G].values
+    vertical = np.einsum("ij,ij->i", imu[col_gyr].values,
+                         g / np.linalg.norm(g, axis=1, keepdims=True))
+    gyr_earth = np.zeros((len(vertical), 3))
+    gyr_earth[:, 2] = vertical
+    return {
+        **compute_tilt_features(g, sr=sr),
+        **compute_gyr_earth_features(gyr_earth, sr=sr)
+    }
+
+
+def compute_feature_without_quaternions(imu, chpt, sr=SR, col_acc_G=COL_ACC_G,
+                                        col_gyr=COL_GYR, col_acc_R=COL_ACC_R):
+    """The 192 kinematic features of compute_feature_all that need no quaternions.
+
+    All but the 6 heading features (HEADING_FEATURES), for recordings whose
+    attitude is known only by the gravitational acceleration. The others are
+    the same as those of compute_feature_all.
+    """
+    X_basic = pd.DataFrame(split_and_map(
+        imu,
+        chpt[:-1],
+        lambda x: compute_imu_features_basic(x, sr=sr, col_acc_G=col_acc_G,
+                                             col_gyr=col_gyr, col_acc_R=col_acc_R),
+    ))
+    X_gravity = pd.DataFrame(split_and_map(
+        imu,
+        chpt[:-1],
+        lambda x: compute_imu_features_gravity(x, sr=sr, col_acc_G=col_acc_G, col_gyr=col_gyr),
+    ))
+    return X_basic.join(X_gravity)

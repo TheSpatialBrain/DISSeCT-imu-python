@@ -17,7 +17,8 @@ different seeds, or with different versions of scikit-learn, agree with an
 adjusted Rand index of about 0.5-0.6. To use the clusters of the article,
 rebuild its mixture from the probabilities of its summary table with
 `gmm_from_probabilities` (or `article_gmm`), then assign segments to it, new
-ones included.
+ones included: `ArticleModel` and `assign_to_article` do it for the segments
+of new recordings.
 
 The R implementation (DISSeCT-imu-R) has the same functions.
 """
@@ -32,7 +33,9 @@ __all__ = [
     "N_CLUSTERS",
     "N_COMPONENTS",
     "OUTLIER_THRESHOLD",
+    "ArticleModel",
     "article_gmm",
+    "assign_to_article",
     "cluster_columns",
     "cluster_segments",
     "detect_outliers",
@@ -268,3 +271,68 @@ def mean_head_angles(features):
     return pd.DataFrame({"mu_roll": -np.degrees(np.arctan2(y, z)),
                          "mu_pitch": -np.degrees(np.arctan2(-x, np.sqrt(y**2 + z**2)))},
                         index=features.index)
+
+
+class ArticleModel:
+    """The clustering of the article, to put new segments in its clusters.
+
+    The scaler and the PCA are fitted on the article's features (without its
+    outliers), as in notebook 03, and its mixture is rebuilt from the
+    probabilities of its summary table (`article_gmm`). With `columns`, only
+    these features are used (for instance without the 6 heading features,
+    for recordings without quaternions): the scaler, the PCA and the mixture
+    are then rebuilt in that space. On the article's own segments, the
+    rebuilt mixture gives back 99.2% of the clusters with the 240 features,
+    98.3% without the heading.
+
+    Parameters
+    ----------
+    features, summary_table: DataFrames of the example data
+        (data/features.parquet and data/summary_table.parquet).
+    columns: list of str or None
+        The features to use; None for all.
+    """
+
+    def __init__(self, features, summary_table, columns=None):
+        features = _numeric(features)
+        if columns is not None:
+            wanted = set(columns)
+            features = features[[c for c in features.columns if c in wanted]]
+        self.features = features
+        ok = ~summary_table.is_outlier.values
+        self.scaler = fit_scaler(features, subset=ok)
+        Z = self.scaler.transform(features)
+        self.pca = fit_pca(Z, n_components=N_COMPONENTS, subset=ok)
+        self.gmm = article_gmm(self.pca.transform(Z), summary_table)
+
+    @property
+    def columns(self):
+        return list(self.features.columns)
+
+
+def assign_to_article(features, model):
+    """Put new segments in the clusters of the article.
+
+    Outliers are judged against the article's segments: `detect_outliers`
+    runs on the article's features followed by the new ones. The others are
+    placed by the article's scaler, PCA and mixture (an `ArticleModel`).
+
+    Returns
+    -------
+    summary: DataFrame laid out as the article's summary table (probabilities
+        "00" to "47", is_outlier, cluster), indexed as `features`.
+    Z: the z-scores of the features (for umap_embedding).
+    """
+    columns = model.columns
+    missing = [c for c in columns if c not in features.columns]
+    if missing:
+        raise ValueError(f"The clusters of the article need {len(columns)} features: "
+                         f"{len(missing)} missing ({', '.join(missing[:5])}...).")
+    X = features[columns]
+    combined = pd.concat([model.features, X], ignore_index=True)
+    is_outlier = detect_outliers(combined)[-len(X):]
+    Z = model.scaler.transform(X)
+    P, cluster = predict_clusters(model.gmm, model.pca.transform(Z), is_outlier)
+    summary = P.assign(is_outlier=is_outlier, cluster=cluster)
+    summary.index = features.index
+    return summary, Z
