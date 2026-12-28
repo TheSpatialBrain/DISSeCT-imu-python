@@ -1,16 +1,27 @@
 """Finding, reading and checking the recordings of a folder.
 
-A recording is a table with one row per sample and at least these columns:
+A recording is a table with one row per sample and these columns:
 
-- a time column, in seconds: `time`, `t` or `timestamp`;
+- the time, in seconds: `time`, `t` or `timestamp`. Without it, the sampling
+  rate must be given (`sr`): the time is then built from a sample counter
+  (`counter`, `count`, `sample_index`...), which shows the samples lost, or
+  else from the row number;
 - the acceleration, in g: `ax`, `ay`, `az`;
 - the angular velocity, in degrees/s: `gx`, `gy`, `gz` (or `wx`, `wy`, `wz`);
-- the gravitational acceleration, in g: `aGx`, `aGy`, `aGz` (or `ax_G`, ...);
+- the gravitational acceleration, in g: `aGx`, `aGy`, `aGz` (or `ax_G`, ...),
+  or the quaternions of the attitude;
 - optionally, the quaternions of the attitude: `qw`, `qx`, `qy`, `qz` (or
   `quat_w`..., `quaternion_w`...), rotating the frame of the head into the
   Earth frame (z up): the gravitational acceleration, normalized, is the
-  vertical (0, 0, 1) rotated back by each quaternion. Numbered names (`q0`...)
-  are not accepted: some tools put the scalar first, others last.
+  vertical (0, 0, 1) rotated back by each quaternion. Without gravitational
+  acceleration columns, it is computed so, as in the example data. Numbered
+  names (`q0`...) are not accepted: some tools put the scalar first, others
+  last.
+
+Missing samples (a time step of k sampling periods, k > 1) are filled, up to
+`max_fill` in a row (5 by default): the signals are interpolated linearly and
+the quaternions along the shortest rotation (slerp). A longer gap rejects
+the file.
 
 Names are matched loosely: upper or lower case, with or without `_`, `-`,
 `.` or spaces anywhere (`aG_x`, `AG-X`, `a_g_x`, `ax_G` are all the
@@ -28,13 +39,15 @@ Example
 >>> paths = find_files("my_recordings", "csv")
 >>> table = check_recordings(paths, "my_recordings")
 >>> table[~table.ok]  # the rejected files, and why
+>>> # files without a time column, recorded at 300 Hz
+>>> table = check_recordings(paths, "my_recordings", sr=300)
 """
 import re
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.spatial.transform import Rotation
+from scipy.spatial.transform import Rotation, Slerp
 
 from dissect.data_loading import COL_ACC, COL_ACC_G, COL_ACC_R, COL_GYR, COL_QUAT
 
@@ -47,11 +60,14 @@ FILE_TYPES = {
 }
 
 TIME = "time"
-REQUIRED = [TIME] + COL_ACC + COL_GYR + COL_ACC_G
+COUNTER = "counter"
+REQUIRED = [TIME] + COL_ACC + COL_GYR + COL_ACC_G  # the columns of a recording as read
 STANDARD = REQUIRED + COL_ACC_R + COL_QUAT
 
 # Accepted names, once normalized (see normalize), for each standard column
-ALIASES = {TIME: {"time", "t", "timestamp"}}
+ALIASES = {TIME: {"time", "t", "timestamp"},
+           COUNTER: {"counter", "count", "samplecounter", "sampleindex", "samplenumber",
+                     "imucounter", "framecounter"}}
 for axis in "xyz":
     ALIASES[f"a{axis}"] = {f"a{axis}"}
     ALIASES[f"g{axis}"] = {f"g{axis}", f"w{axis}"}
@@ -60,6 +76,7 @@ for axis in "wxyz":
     ALIASES[f"q{axis}"] = {f"q{axis}", f"quat{axis}", f"quaternion{axis}"}
 
 MAX_GAP = 1.5          # a time step longer than this many sampling periods is a gap
+MAX_FILL = 5           # missing samples filled in a row, by default
 MAX_RATE_SPREAD = 0.01  # sampling rates may differ by 1% from the median rate
 MAX_QUAT_NORM_ERROR = 1e-3  # quaternions must have a norm of 1 +- this
 MAX_GRAVITY_ANGLE = 5.0  # degrees: median angle allowed between aG and the quaternions' vertical
@@ -140,34 +157,109 @@ def read_table(path):
     raise RecordingError(f"unknown file type: {path.suffix}")
 
 
-def standardize_recording(table):
-    """The table with DISSeCT's column names, and the residual acceleration.
+def standardize_recording(table, sr=None, max_fill=MAX_FILL):
+    """The table with DISSeCT's column names, missing samples filled.
 
-    Raises RecordingError if a required column is missing or not numeric.
+    `sr`: the sampling rate (Hz), needed only when the table has no time
+    column. `max_fill`: the most missing samples filled in a row.
+
+    The time, the acceleration, the angular velocity, the gravitational
+    acceleration (from the quaternions if it has no columns), the residual
+    acceleration and the quaternions if any. `attrs` tells where the time
+    came from (`time_from`: "time", "counter" or "rows"), how many samples
+    were filled (`filled`), and whether the gravitational acceleration came
+    from the quaternions (`gravity_from_quaternions`).
+
+    Raises RecordingError if a column is missing, not numeric, or the time
+    has a longer gap.
     """
     found = match_columns(table.columns)
-    missing = [c for c in REQUIRED if c not in found]
-    if missing:
-        raise RecordingError("missing columns: " + ", ".join(missing))
-    quaternions = all(q in found for q in COL_QUAT)
     some = [q for q in COL_QUAT if q in found]
+    quaternions = len(some) == 4
     if some and not quaternions:
         absent = [q for q in ["qw", "qx", "qy", "qz"] if q not in found]
         raise RecordingError(f"incomplete quaternions: {', '.join(absent)} missing "
                              f"(found {', '.join(found[q] for q in some)})")
-    names = REQUIRED + (COL_QUAT if quaternions else [])
+    missing = []
+    if TIME in found:
+        time_from = "time"
+    elif sr is None:
+        missing.append("time (or give the sampling rate)")
+    else:
+        time_from = "counter" if COUNTER in found else "rows"
+    missing += [c for c in COL_ACC + COL_GYR if c not in found]
+    gravity = all(c in found for c in COL_ACC_G)
+    if not gravity and not quaternions:
+        missing.append(", ".join(c for c in COL_ACC_G if c not in found) + " (or the quaternions)")
+    if missing:
+        raise RecordingError("missing columns: " + ", ".join(missing))
+    names = ([TIME] if time_from == "time" else [COUNTER] if time_from == "counter" else []) + \
+        COL_ACC + COL_GYR + (COL_ACC_G if gravity else []) + (COL_QUAT if quaternions else [])
     out = pd.DataFrame({name: pd.to_numeric(table[found[name]], errors="coerce").to_numpy(float)
                         for name in names})
     if out.isna().any().any():
         bad = out.columns[out.isna().any()].tolist()
         raise RecordingError("missing or non-numeric values in: " + ", ".join(bad))
+    if time_from == "time":
+        time = out.pop(TIME).to_numpy()
+    elif time_from == "counter":
+        counter = out.pop(COUNTER).to_numpy()
+        time = (counter - counter[0]) / sr
+    else:
+        time = np.arange(len(out)) / sr
+    out.insert(0, TIME, time)
+    out, filled = fill_gaps(out, None if time_from == "time" else 1.0 / sr, max_fill)
+    if not gravity:
+        out[COL_ACC_G] = Rotation.from_quat(out[COL_QUAT].to_numpy()).inv().apply([0.0, 0.0, 1.0])
     out[COL_ACC_R] = out[COL_ACC].to_numpy() - out[COL_ACC_G].to_numpy()
-    return out[[c for c in STANDARD if c in out.columns]]
+    out = out[[c for c in STANDARD if c in out.columns]]
+    out.attrs = {"time_from": time_from, "filled": filled, "gravity_from_quaternions": not gravity}
+    return out
 
 
-def read_recording(path):
+def read_recording(path, sr=None, max_fill=MAX_FILL):
     """A recording with DISSeCT's column names (see `standardize_recording`)."""
-    return standardize_recording(read_table(path))
+    return standardize_recording(read_table(path), sr=sr, max_fill=max_fill)
+
+
+def fill_gaps(imu, period=None, max_fill=MAX_FILL):
+    """Fill the missing samples of a recording; return (recording, number filled).
+
+    `imu` has a `time` column (s); `period` is the sampling period (s), by
+    default the median time step. A step of k periods (rounded) means k - 1
+    missing samples: up to `max_fill` in a row, they are interpolated,
+    linearly for the time and the signals, along the shortest rotation for
+    the quaternions (`qx`, `qy`, `qz`, `qw`, if any); the samples read are
+    kept as they are. Raises RecordingError if the time does not always
+    increase or has a longer gap.
+    """
+    time = imu[TIME].to_numpy(dtype=float)
+    if len(time) < 2:
+        raise RecordingError("fewer than 2 samples")
+    step = np.diff(time)
+    if np.any(step <= 0):
+        raise RecordingError("the time does not always increase")
+    if period is None:
+        period = float(np.median(step))
+    k = np.maximum(np.rint(step / period).astype(int), 1)
+    if k.max() - 1 > max_fill:
+        i = int(np.argmax(k))
+        raise RecordingError(f"gap in the time: {step[i]:.4g} s at t = {time[i]:.4g} s "
+                             f"(sampling period {period:.4g} s, {k[i] - 1} missing samples, "
+                             f"at most {max_fill} filled)")
+    filled = int((k - 1).sum())
+    if filled == 0:
+        return imu, 0
+    known = np.concatenate([[0], np.cumsum(k)])
+    grid = np.arange(known[-1] + 1)
+    out = pd.DataFrame({c: np.interp(grid, known, imu[c].to_numpy(dtype=float))
+                        for c in imu.columns if c not in COL_QUAT})
+    if has_quaternions(imu):
+        q = imu[COL_QUAT].to_numpy(dtype=float)
+        Q = Slerp(known, Rotation.from_quat(q))(grid).as_quat()
+        Q[known] = q
+        out[COL_QUAT] = Q
+    return out[list(imu.columns)], filled
 
 
 def has_quaternions(imu):
@@ -219,15 +311,22 @@ def sampling_rate(time):
     return 1.0 / period
 
 
-def describe(path, folder):
+COLUMNS = ["recording", "path", "ok", "samples", "duration_s", "sr", "time_from", "filled",
+           "quaternions", "gravity_from_quaternions", "problem"]
+
+
+def describe(path, folder, sr=None, max_fill=MAX_FILL):
     """The checks of one file: a dict for the table of recordings."""
     path = Path(path)
     row = {"recording": str(path.relative_to(folder).with_suffix("")).replace("\\", "/"),
            "path": str(path), "ok": False, "samples": 0, "duration_s": np.nan,
-           "sr": np.nan, "quaternions": False, "problem": ""}
+           "sr": np.nan, "time_from": "", "filled": 0, "quaternions": False,
+           "gravity_from_quaternions": False, "problem": ""}
     try:
-        imu = read_recording(path)
-        row["samples"] = len(imu)  # known even if the time is then rejected
+        imu = read_recording(path, sr=sr, max_fill=max_fill)
+        row.update(samples=len(imu), time_from=imu.attrs["time_from"],
+                   filled=imu.attrs["filled"],
+                   gravity_from_quaternions=imu.attrs["gravity_from_quaternions"])
         row.update(sr=sampling_rate(imu[TIME]), quaternions=has_quaternions(imu))
         row["duration_s"] = len(imu) / row["sr"]
         norm = np.median(np.linalg.norm(imu[COL_ACC_G].to_numpy(), axis=1))
@@ -242,21 +341,28 @@ def describe(path, folder):
     return row
 
 
-def check_recordings(paths, folder, min_samples=100, progress=None):
+def check_recordings(paths, folder, min_samples=100, progress=None, sr=None, max_fill=MAX_FILL):
     """The table of the recordings: one row per file, with `ok` and `problem`.
 
     A file is rejected if it cannot be read, lacks a required column, has
-    missing values, a time that does not increase regularly, a gravitational
-    acceleration far from 1 g, fewer than `min_samples` samples, or a
+    missing values, a time that does not increase regularly (gaps of more
+    than `max_fill` missing samples), a gravitational acceleration far from
+    1 g, quaternions that are incomplete, not of unit norm or disagree with
+    the gravitational acceleration, fewer than `min_samples` samples, or a
     sampling rate more than 1% away from the median rate of the others.
+    `sr`: the sampling rate (Hz) of the files without a time column.
+
+    Columns: recording (its path in the folder, without extension), path,
+    ok, samples (filled ones included), duration_s, sr (Hz), time_from
+    ("time", "counter" or "rows"), filled (samples filled), quaternions,
+    gravity_from_quaternions, problem.
     """
     rows = []
     for i, path in enumerate(paths):
-        rows.append(describe(path, folder))
+        rows.append(describe(path, folder, sr=sr, max_fill=max_fill))
         if progress:
             progress(i + 1, len(paths))
-    table = pd.DataFrame(rows, columns=["recording", "path", "ok", "samples", "duration_s",
-                                        "sr", "quaternions", "problem"])
+    table = pd.DataFrame(rows, columns=COLUMNS)
     short = table.ok & (table.samples < min_samples)
     table.loc[short, "problem"] = f"fewer than {min_samples} samples"
     table.loc[short, "ok"] = False

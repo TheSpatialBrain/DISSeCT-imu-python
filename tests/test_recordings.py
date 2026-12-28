@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from helpers import recording
+from scipy.spatial.transform import Rotation
 
 from dissect import recordings as rec
 
@@ -155,3 +156,72 @@ def test_bad_quaternions_reject_the_file(tmp_path):
     assert table.ok.to_dict() == {"good": True, "nan": False, "flipped": False, "partial": False}
     assert "qx" in table.problem.nan and "disagree" in table.problem.flipped
     assert "incomplete quaternions: qz missing" in table.problem.partial
+
+
+def test_time_from_a_counter_with_lost_samples_filled():
+    table = recording(seconds=4, tilt=40)
+    counter = np.arange(len(table)) + 831811
+    lost = [100, 101, 500, 900, 901, 902]  # 2, 1 and 3 samples in a row
+    kept = table.drop(index=lost).drop(columns="time").assign(counter=np.delete(counter, lost))
+    with pytest.raises(rec.RecordingError, match="give the sampling rate"):
+        rec.standardize_recording(kept)
+    imu = rec.standardize_recording(kept, sr=300)
+    assert imu.attrs == {"time_from": "counter", "filled": 6, "gravity_from_quaternions": False}
+    assert len(imu) == len(table)
+    np.testing.assert_allclose(imu.time, np.arange(len(table)) / 300, atol=1e-12)
+    np.testing.assert_allclose(imu.drop(index=lost)[["gx", "az_G", "qw"]].to_numpy(),
+                               table.drop(index=lost)[["gx", "az_G", "qw"]].to_numpy())
+    # filled: linear for the signals, slerp for the quaternions (close to the truth)
+    assert imu.gx[100] == pytest.approx(table.gx[99] + (table.gx[102] - table.gx[99]) / 3)
+    np.testing.assert_allclose(np.linalg.norm(imu[["qx", "qy", "qz", "qw"]], axis=1), 1)
+    angle = (Rotation.from_quat(imu.loc[lost, ["qx", "qy", "qz", "qw"]].to_numpy())
+             * Rotation.from_quat(table.loc[lost, ["qx", "qy", "qz", "qw"]].to_numpy()).inv())
+    assert np.degrees(angle.magnitude()).max() < 1
+
+
+def test_longer_gaps_are_rejected():
+    table = recording(seconds=2, quaternions=False).drop(index=range(100, 106))
+    with pytest.raises(rec.RecordingError, match="6 missing samples, at most 5 filled"):
+        rec.standardize_recording(table)
+    assert rec.standardize_recording(table, max_fill=6).attrs["filled"] == 6
+    one = recording(seconds=2, quaternions=False).drop(index=[300])
+    with pytest.raises(rec.RecordingError, match="1 missing samples, at most 0 filled"):
+        rec.standardize_recording(one, max_fill=0)
+
+
+def test_time_from_the_rows():
+    table = recording(seconds=2, quaternions=False).drop(columns="time")
+    imu = rec.standardize_recording(table, sr=200)
+    assert imu.attrs["time_from"] == "rows" and imu.attrs["filled"] == 0
+    np.testing.assert_allclose(imu.time, np.arange(len(table)) / 200)
+    # a time column wins over the given rate
+    assert rec.standardize_recording(recording(seconds=2), sr=200).attrs["time_from"] == "time"
+
+
+def test_gravity_from_the_quaternions():
+    table = recording(seconds=2, tilt=50)
+    imu = rec.standardize_recording(table.drop(columns=["ax_G", "ay_G", "az_G"]))
+    assert imu.attrs["gravity_from_quaternions"]
+    np.testing.assert_allclose(imu[["ax_G", "ay_G", "az_G"]], table[["ax_G", "ay_G", "az_G"]],
+                               atol=1e-12)
+    np.testing.assert_allclose(imu.ax_R, table.ax - table.ax_G, atol=1e-12)
+    with pytest.raises(rec.RecordingError,
+                       match=r"missing columns: ax_G, ay_G, az_G \(or the quaternions\)"):
+        rec.standardize_recording(table.drop(columns=["ax_G", "ay_G", "az_G", "qw", "qx", "qy", "qz"]))
+
+
+def test_check_recordings_with_a_sampling_rate(tmp_path):
+    table = recording(seconds=4, tilt=40)
+    like_ebrains = table.drop(columns=["time", "ax_G", "ay_G", "az_G"]).assign(
+        counter=np.arange(len(table))).drop(index=[10, 11, 700])
+    like_ebrains[["counter", "ax", "ay", "az", "gx", "gy", "gz", "qx", "qy", "qz", "qw"]].to_csv(
+        tmp_path / "ebrains.csv", index=False)
+    recording(seconds=4, seed=1).to_csv(tmp_path / "with_time.csv", index=False)
+    paths = rec.find_files(tmp_path, "csv")
+    assert not rec.check_recordings(paths, tmp_path).ok.iloc[0]
+    checks = rec.check_recordings(paths, tmp_path, sr=300).set_index("recording")
+    assert checks.ok.all()
+    assert checks.time_from.to_dict() == {"ebrains": "counter", "with_time": "time"}
+    assert checks.filled.to_dict() == {"ebrains": 3, "with_time": 0}
+    assert checks.gravity_from_quaternions.to_dict() == {"ebrains": True, "with_time": False}
+    assert checks.loc["ebrains", "samples"] == len(table)

@@ -148,3 +148,17 @@ def test_assign_to_article(monkeypatch):
     assert "f5" not in fewer.columns and len(fewer.columns) == 8
     summary, _ = cl.assign_to_article(new.drop(columns="f5"), fewer)
     assert (summary.cluster.values == cluster[:50]).mean() > 0.9
+
+
+def test_process_folder_with_a_sampling_rate(tmp_path):
+    for seed in (0, 1):
+        table = recording(15, seed=seed, tilt=30)
+        table.drop(columns=["time", "ax_G", "ay_G", "az_G"]).assign(
+            counter=np.arange(len(table))).drop(index=[1000, 1001, 2500]).to_csv(
+            tmp_path / f"r{seed}.csv", index=False)
+    result = batch.process_folder(tmp_path, "csv", sr=300, n_points_chunk=3000,
+                                  time_frequency=False, n_jobs=1, verbose=False)
+    assert result["recordings"].ok.all() and result["recordings"].filled.tolist() == [3, 3]
+    assert result["read_options"] == {"sr": 300, "max_fill": 5}
+    assert result["segments"].groupby("recording").iloc_end.max().tolist() == [4500, 4500]
+    assert result["features"].shape[1] == 198

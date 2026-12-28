@@ -13,6 +13,7 @@ Adds the processing of a batch of recordings, for new data. Results of the exist
 - `compute_feature_without_quaternions()` (`dissect.imu_feature_extraction`): the 192 kinematic features that need no quaternions, the same as those of `compute_feature_all()`; `HEADING_FEATURES`, the 6 that need them.
 - `dissect.clustering.ArticleModel` and `assign_to_article()`: put new segments in the clusters of the article, its mixture rebuilt in the space of the features available (98.3% of the article's segments get back their cluster without the heading features, 99.2% with all 240).
 - Notebook `06_batch`: the pipeline on a folder of recordings.
+- Recordings without a time column (such as those of the EBRAINS dataset of the article, 10.25493/8ATR-V87, which have a sample counter): with the sampling rate given (`sr`), the time is built from a counter column (`counter`, `count`, `sample_index`...) or from the row number. Missing samples (seen in the time or the counter) are filled, up to `max_fill` in a row (5 by default: `fill_gaps()`, linear interpolation, slerp for the quaternions); longer gaps reject the file. Without gravitational acceleration columns, it is computed from the quaternions, as in the example data. `check_recordings()` gives `time_from`, `filled` and `gravity_from_quaternions`; `process_folder()` and the batch functions take `sr` and `max_fill` (`read_options`).
 - The same functions in DISSeCT-imu-R, checked against these (the same checks and messages, change points, features and clusters).
 
 ## 0.2.0 (2026-12-28)
