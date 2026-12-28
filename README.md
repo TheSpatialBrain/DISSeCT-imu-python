@@ -82,7 +82,7 @@ The first time, uv downloads Python 3.13 if needed and all the packages, which t
 
 ### 6. Open the example notebooks
 
-The notebooks are in the folder `notebooks`, numbered in the order of the pipeline (`00_attitude_estimation` to `05_polar_plot`). Either:
+The notebooks are in the folder `notebooks`, numbered in the order of the pipeline (`00_attitude_estimation` to `05_polar_plot`, and `06_batch` for a folder of recordings). Either:
 
 - **With JupyterLab**, from the `DISSeCT-imu-python` folder:
   ```bash
@@ -124,6 +124,21 @@ The attitude (tilt) of the head is estimated with the Extended Kalman Filter of 
 DISSeCT calls the functions of IMU-analysis directly (`imu_analysis.ahrs.ekf()` and `gravity_in_sensor_frame()`), with the parameters of [Fayat et al., 2021](https://doi.org/10.3390/s21186318) (`var_acc = 2e-3`, `var_gyr = 0.75`, `frame = "NED"`): see `notebooks/00_attitude_estimation.ipynb`. IMU-analysis also provides the steps that come before, for new recordings: offsets, alignment of the axes to the head reference frame (see its [notebook 4](https://github.com/TheSpatialBrain/IMU-analysis/blob/main/analysis/python/notebooks/4_running_ahrs_filters.ipynb)), and interpolation of saturated samples (`imu_analysis.interpolate_saturated()`, e.g. for a gyroscope that reached the limit of its range).
 
 IMU-analysis is also where DISSeCT's general functions for 3D directions now live: the angles and the heading used by the features (`angle_between()`, `heading_vector()`), and the sphere maps and 3D plots of notebook `05_polar_plot` (`imu_analysis.sphere_plotting`, adapted from [rfayat/angle_visualization](https://github.com/rfayat/angle_visualization), which is no longer needed, nor is cartopy). DISSeCT keeps the functions specific to behavioural mapping: segmentation, features, time-frequency analysis, clustering and the skeleton plots.
+
+## Your own recordings
+
+To run DISSeCT on a folder of your recordings, see `notebooks/06_batch.ipynb`. In short, each file (CSV, text, Parquet or pickle, in the folder or its subfolders) is a table with one row per sample and the columns `time` (s), `ax`, `ay`, `az` (g), `gx`, `gy`, `gz` (degrees/s, or `wx`…), `aGx`, `aGy`, `aGz` (the gravitational acceleration, in g, or `ax_G`…) and optionally the quaternions `qw`, `qx`, `qy`, `qz`. The attitude is estimated beforehand (see [Attitude estimate](#attitude-estimate)). Then:
+
+```python
+from dissect import batch, clustering
+
+result = batch.process_folder("my_recordings", "csv")
+result["recordings"]  # the files, accepted or rejected, and why
+result["segments"]    # one model segments all the recordings; edge segments marked
+result["features"]    # 240 features per segment (234 without quaternions)
+```
+
+`dissect.recordings` matches the column names loosely and checks each file (columns, values, regular time, the same sampling rate for all, the quaternions against the gravitational acceleration). `dissect.batch` computes the z-scores and the kernel bandwidth of the change point detection once over all the recordings, as the article did for its data, and leaves out the first and last segments of each recording, cut by its limits. `clustering.ArticleModel` and `clustering.assign_to_article()` then put the segments in the clusters of the article. Reading a pickle can run code stored in it: open only your own.
 
 ## Differences from the article
 
