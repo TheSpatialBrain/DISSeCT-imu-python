@@ -2,7 +2,9 @@
 
 Changes of DISSeCT-imu-python, the Python implementation of DISSeCT maintained by [TheSpatialBrain](https://github.com/TheSpatialBrain). Version 0.0.1 is the original code of [rfayat/DISSeCT](https://github.com/rfayat/DISSeCT), by Romain Fayat. Versions follow [semantic versioning](https://semver.org): before 1.0.0, a new minor version (0.x.0) may change results or functions.
 
-## Unreleased
+## 0.2.0 (2026-12-28)
+
+Adds the clustering pipeline as functions of the package. Results are the same as with 0.1.0.
 
 ### Added
 
