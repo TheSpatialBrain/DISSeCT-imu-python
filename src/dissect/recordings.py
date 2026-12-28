@@ -92,10 +92,13 @@ def match_columns(columns):
 
 
 def find_files(folder, file_type):
-    """The files of this type in a folder and its subfolders, sorted."""
+    """The files of this type in a folder and its subfolders.
+
+    Sorted by their paths, as strings (the same order in the R implementation).
+    """
     extensions = FILE_TYPES[file_type]
-    return sorted(p for p in Path(folder).rglob("*")
-                  if p.is_file() and p.suffix.lower() in extensions)
+    return sorted((p for p in Path(folder).rglob("*")
+                   if p.is_file() and p.suffix.lower() in extensions), key=lambda p: p.as_posix())
 
 
 def _read_text(path):
@@ -137,7 +140,7 @@ def read_table(path):
     raise RecordingError(f"unknown file type: {path.suffix}")
 
 
-def standardize(table):
+def standardize_recording(table):
     """The table with DISSeCT's column names, and the residual acceleration.
 
     Raises RecordingError if a required column is missing or not numeric.
@@ -163,8 +166,8 @@ def standardize(table):
 
 
 def read_recording(path):
-    """A recording with DISSeCT's column names (see `standardize`)."""
-    return standardize(read_table(path))
+    """A recording with DISSeCT's column names (see `standardize_recording`)."""
+    return standardize_recording(read_table(path))
 
 
 def has_quaternions(imu):
@@ -224,8 +227,8 @@ def describe(path, folder):
            "sr": np.nan, "quaternions": False, "problem": ""}
     try:
         imu = read_recording(path)
-        row.update(samples=len(imu), sr=sampling_rate(imu[TIME]),
-                   quaternions=has_quaternions(imu))
+        row["samples"] = len(imu)  # known even if the time is then rejected
+        row.update(sr=sampling_rate(imu[TIME]), quaternions=has_quaternions(imu))
         row["duration_s"] = len(imu) / row["sr"]
         norm = np.median(np.linalg.norm(imu[COL_ACC_G].to_numpy(), axis=1))
         if not 0.9 < norm < 1.1:

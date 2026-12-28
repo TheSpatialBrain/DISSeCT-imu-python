@@ -24,14 +24,14 @@ def test_two_columns_for_one_name():
         rec.match_columns(["gx", "wx"])
 
 
-def test_standardize_renames_and_adds_the_residual_acceleration():
+def test_standardize_recording_renames_and_adds_the_residual_acceleration():
     table = recording(seconds=2, quaternions=False)
     renamed = table.rename(columns={"gx": "w_x", "ax_G": "aGx", "time": "T"})
-    imu = rec.standardize(renamed.assign(extra=1))
+    imu = rec.standardize_recording(renamed.assign(extra=1))
     assert list(imu.columns) == rec.REQUIRED + ["ax_R", "ay_R", "az_R"]
     np.testing.assert_allclose(imu.ax_R, table.ax - table.ax_G)
     assert not rec.has_quaternions(imu)
-    assert rec.has_quaternions(rec.standardize(recording(seconds=2)))
+    assert rec.has_quaternions(rec.standardize_recording(recording(seconds=2)))
 
 
 def write(table, path):
@@ -122,11 +122,11 @@ def test_numbered_quaternions_are_not_accepted():
 def test_incomplete_quaternions():
     table = recording(seconds=1).rename(columns={"qw": "q_scalar"})
     with pytest.raises(rec.RecordingError, match="incomplete quaternions: qw missing"):
-        rec.standardize(table)
+        rec.standardize_recording(table)
 
 
 def test_quaternions_must_agree_with_gravity():
-    imu = rec.standardize(recording(seconds=4, tilt=60))
+    imu = rec.standardize_recording(recording(seconds=4, tilt=60))
     assert rec.check_quaternions(imu) < 1e-6
     wrong = imu.copy()
     wrong[["qx", "qy", "qz"]] *= -1  # the inverse rotation: Earth into head

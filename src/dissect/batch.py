@@ -45,6 +45,7 @@ from dissect.time_frequency import compute_feature_cwt
 __all__ = [
     "SEGMENTATION",
     "SIGNALS",
+    "chunk_bounds",
     "compute_features_recordings",
     "compute_segment_features",
     "fit_shared_model",
@@ -110,6 +111,19 @@ def zscore(X, model):
     return (X - np.asarray(model["mean"])) / np.asarray(model["std"])
 
 
+def chunk_bounds(n, n_points_chunk, min_size):
+    """(start, end) of the chunks of a recording of n samples.
+
+    Chunks of `n_points_chunk` samples, as `kernelcpd_parallel`, except that
+    a last chunk too short for two segments of `min_size` samples (where the
+    detection would fail) is joined to the one before it.
+    """
+    starts = list(range(0, n, n_points_chunk))
+    if len(starts) > 1 and n - starts[-1] < 2 * min_size:
+        starts.pop()
+    return [(s, e) for s, e in zip(starts, starts[1:] + [n])]
+
+
 def _detect(chunk, start, pen, min_size, gamma):
     chpt = kernelcpd(chunk, pen=pen, kernel="rbf", min_size=min_size, params={"gamma": gamma})
     return np.asarray(chpt[:-1], dtype=int) + start
@@ -121,7 +135,7 @@ def segment_recordings(paths, model, pen=SEGMENTATION["pen"], min_size=SEGMENTAT
     """Change points of each recording, with the shared model.
 
     Returns one array per recording, ending with its length, as
-    `kernelcpd_parallel`. The chunks of all the recordings go to one pool of
+    `kernelcpd_parallel` (see `chunk_bounds` for the one difference). The chunks of all the recordings go to one pool of
     `n_jobs` processes; the recordings are read one at a time, as the pool
     needs them. `progress(done, total)` is called as chunks end; total is
     None unless `sizes`, the numbers of samples of the recordings (the
@@ -133,13 +147,14 @@ def segment_recordings(paths, model, pen=SEGMENTATION["pen"], min_size=SEGMENTAT
         for i, path in enumerate(paths):
             Z = zscore(rec.read_recording(path)[SIGNALS].to_numpy(), model)
             lengths[i] = len(Z)
-            for j, start in enumerate(range(0, len(Z), n_points_chunk)):
-                yield i, j, start, Z[start:start + n_points_chunk]
+            for j, (start, end) in enumerate(chunk_bounds(len(Z), n_points_chunk, min_size)):
+                yield i, j, start, Z[start:end]
 
     def task(i, j, start, chunk):
         return i, j, _detect(chunk, start, pen, min_size, model["gamma"])
 
-    total = None if sizes is None else sum(-(-int(n) // n_points_chunk) for n in sizes)
+    total = (None if sizes is None else
+             sum(len(chunk_bounds(int(n), n_points_chunk, min_size)) for n in sizes))
     results = [{} for _ in paths]
     tasks = _parallel(n_jobs)(delayed(task)(*c) for c in chunks())
     for done, (i, j, chpt) in enumerate(tasks, 1):

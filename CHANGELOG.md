@@ -9,10 +9,11 @@ Adds the processing of a batch of recordings, for new data. Results of the exist
 ### Added
 
 - `dissect.recordings`: finds the files of a folder and its subfolders (CSV, text, Parquet, pickle), matches their column names loosely (time; acceleration; angular velocity `g` or `w`; gravitational acceleration `aG` or `_G`; optional quaternions `q`, `quat`, `quaternion`), and checks each file: columns, missing values, a time that increases without gaps, a sampling rate common to all the files, a gravitational acceleration in g, quaternions complete, of unit norm and agreeing with the gravitational acceleration. The attitude is estimated beforehand.
-- `dissect.batch`: one segmentation model for all the recordings (z-scores and kernel bandwidth pooled over them, `fit_shared_model()`); change point detection of all the recordings with their chunks in one pool of processes (`segment_recordings()`, the same change points as `kernelcpd_parallel()` on each); the first and last segment of each recording marked `edge` (`segments_table()`) and left out of the features (`compute_features_recordings()`); `process_folder()` runs it all.
+- `dissect.batch`: one segmentation model for all the recordings (z-scores and kernel bandwidth pooled over them, `fit_shared_model()`); change point detection of all the recordings with their chunks in one pool of processes (`segment_recordings()`, the same change points as `kernelcpd_parallel()` on each); a last chunk too short for two segments is joined to the one before it (`chunk_bounds()`), where `kernelcpd_parallel()` would fail; the first and last segment of each recording marked `edge` (`segments_table()`) and left out of the features (`compute_features_recordings()`); `process_folder()` runs it all.
 - `compute_feature_without_quaternions()` (`dissect.imu_feature_extraction`): the 192 kinematic features that need no quaternions, the same as those of `compute_feature_all()`; `HEADING_FEATURES`, the 6 that need them.
 - `dissect.clustering.ArticleModel` and `assign_to_article()`: put new segments in the clusters of the article, its mixture rebuilt in the space of the features available (98.3% of the article's segments get back their cluster without the heading features, 99.2% with all 240).
 - Notebook `06_batch`: the pipeline on a folder of recordings.
+- The same functions in DISSeCT-imu-R, checked against these (the same checks and messages, change points, features and clusters).
 
 ## 0.2.0 (2026-12-28)
 

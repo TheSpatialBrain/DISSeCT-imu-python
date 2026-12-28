@@ -66,8 +66,16 @@ def test_segment_recordings_is_kernelcpd_parallel_on_each(recordings):
     assert one.index[0] == f"rec1-0000000-{chpts[1][0]:07d}"
 
 
+def test_a_short_last_chunk_is_joined_to_the_previous_one():
+    assert batch.chunk_bounds(9000, 3000, 10) == [(0, 3000), (3000, 6000), (6000, 9000)]
+    assert batch.chunk_bounds(9015, 3000, 10) == [(0, 3000), (3000, 6000), (6000, 9015)]
+    assert batch.chunk_bounds(9020, 3000, 10) == [(0, 3000), (3000, 6000), (6000, 9000),
+                                                  (9000, 9020)]
+    assert batch.chunk_bounds(15, 3000, 10) == [(0, 15)]
+
+
 def test_features_without_quaternions_match_compute_feature_all(recordings):
-    imu = rec.standardize(recordings[2][0])
+    imu = rec.standardize_recording(recordings[2][0])
     chpt = np.arange(300, len(imu) + 1, 300)
     full = compute_feature_all(imu, chpt).reset_index(drop=True)
     without = compute_feature_without_quaternions(imu, chpt)
@@ -89,7 +97,7 @@ def test_features_leave_out_the_edges(recordings):
     with_q = batch.compute_features_recordings(paths[:2], chpts[:2], names[:2], 300, n_jobs=1)
     assert with_q.shape[1] == 240
     with pytest.raises(ValueError, match="at least one"):
-        batch.compute_segment_features(rec.standardize(recordings[2][0]), chpts[0], 300,
+        batch.compute_segment_features(rec.standardize_recording(recordings[2][0]), chpts[0], 300,
                                        False, False)
 
 
